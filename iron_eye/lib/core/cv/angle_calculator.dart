@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 class AngleCalculator {
@@ -112,6 +113,27 @@ class AngleCalculator {
     return 180.0;
   }
 
+  // Same as calculateHipAngle but returns null when landmarks are unreliable
+  // (so a missing body part is never mistaken for a standing lockout).
+  static double? calculateHipAngleOrNull(Pose pose) {
+    final ls = pose.landmarks[PoseLandmarkType.leftShoulder];
+    final lh = pose.landmarks[PoseLandmarkType.leftHip];
+    final lk = pose.landmarks[PoseLandmarkType.leftKnee];
+    final rs = pose.landmarks[PoseLandmarkType.rightShoulder];
+    final rh = pose.landmarks[PoseLandmarkType.rightHip];
+    final rk = pose.landmarks[PoseLandmarkType.rightKnee];
+    final leftOk = ls != null && lh != null && lk != null &&
+        ls.likelihood >= 0.4 && lh.likelihood >= 0.4 && lk.likelihood >= 0.4;
+    final rightOk = rs != null && rh != null && rk != null &&
+        rs.likelihood >= 0.4 && rh.likelihood >= 0.4 && rk.likelihood >= 0.4;
+    if (leftOk && rightOk) {
+      return (calculateAngle(ls, lh, lk) + calculateAngle(rs, rh, rk)) / 2.0;
+    }
+    if (leftOk) return calculateAngle(ls, lh, lk);
+    if (rightOk) return calculateAngle(rs, rh, rk);
+    return null;
+  }
+
   // Comprehensive squat angle evaluator.
   // 1. Tries 3-point knee angle if ankles are clearly detected.
   // 2. Falls back to thigh inclination (hip to knee angle) if ankles are occluded.
@@ -153,9 +175,9 @@ class AngleCalculator {
     final rightWrist = pose.landmarks[PoseLandmarkType.rightWrist];
 
     final bool leftValid = leftShoulder != null && leftElbow != null && leftWrist != null &&
-        leftShoulder.likelihood >= 0.38 && leftElbow.likelihood >= 0.38 && leftWrist.likelihood >= 0.38;
+        leftShoulder.likelihood >= 0.15 && leftElbow.likelihood >= 0.15 && leftWrist.likelihood >= 0.15;
     final bool rightValid = rightShoulder != null && rightElbow != null && rightWrist != null &&
-        rightShoulder.likelihood >= 0.38 && rightElbow.likelihood >= 0.38 && rightWrist.likelihood >= 0.38;
+        rightShoulder.likelihood >= 0.15 && rightElbow.likelihood >= 0.15 && rightWrist.likelihood >= 0.15;
 
     if (!leftValid && !rightValid) return null;
 
@@ -171,6 +193,52 @@ class AngleCalculator {
     return null;
   }
 
+  // Calculates elbow angle using smoothed 2D landmarks (removes MLKit frame jitter)
+  static double? calculateElbowAngleFromSmoothed(
+    Map<PoseLandmarkType, Offset> landmarks,
+    Map<PoseLandmarkType, double> likelihoods,
+  ) {
+    final ls = landmarks[PoseLandmarkType.leftShoulder];
+    final le = landmarks[PoseLandmarkType.leftElbow];
+    final lw = landmarks[PoseLandmarkType.leftWrist];
+
+    final rs = landmarks[PoseLandmarkType.rightShoulder];
+    final re = landmarks[PoseLandmarkType.rightElbow];
+    final rw = landmarks[PoseLandmarkType.rightWrist];
+
+    final confLS = likelihoods[PoseLandmarkType.leftShoulder] ?? 0;
+    final confLE = likelihoods[PoseLandmarkType.leftElbow] ?? 0;
+    final confLW = likelihoods[PoseLandmarkType.leftWrist] ?? 0;
+
+    final confRS = likelihoods[PoseLandmarkType.rightShoulder] ?? 0;
+    final confRE = likelihoods[PoseLandmarkType.rightElbow] ?? 0;
+    final confRW = likelihoods[PoseLandmarkType.rightWrist] ?? 0;
+
+    final bool leftValid = ls != null && le != null && lw != null &&
+        confLS >= 0.15 && confLE >= 0.15 && confLW >= 0.15;
+    final bool rightValid = rs != null && re != null && rw != null &&
+        confRS >= 0.15 && confRE >= 0.15 && confRW >= 0.15;
+
+    if (!leftValid && !rightValid) return null;
+
+    double computeAngle(Offset a, Offset b, Offset c) {
+      final rad = math.atan2(c.dy - b.dy, c.dx - b.dx) - math.atan2(a.dy - b.dy, a.dx - b.dx);
+      var deg = (rad * 180.0 / math.pi).abs();
+      if (deg > 180.0) deg = 360.0 - deg;
+      return deg;
+    }
+
+    if (leftValid && rightValid) {
+      final lAngle = computeAngle(ls!, le!, lw!);
+      final rAngle = computeAngle(rs!, re!, rw!);
+      return (lAngle + rAngle) / 2.0;
+    } else if (leftValid) {
+      return computeAngle(ls!, le!, lw!);
+    } else {
+      return computeAngle(rs!, re!, rw!);
+    }
+  }
+
   // Evaluates asymmetric extension (injury risk for bench press)
   static double? checkElbowAsymmetry(Pose pose) {
     final leftShoulder = pose.landmarks[PoseLandmarkType.leftShoulder];
@@ -182,9 +250,9 @@ class AngleCalculator {
     final rightWrist = pose.landmarks[PoseLandmarkType.rightWrist];
 
     final bool leftValid = leftShoulder != null && leftElbow != null && leftWrist != null &&
-        leftShoulder.likelihood >= 0.38 && leftElbow.likelihood >= 0.38 && leftWrist.likelihood >= 0.38;
+        leftShoulder.likelihood >= 0.15 && leftElbow.likelihood >= 0.15 && leftWrist.likelihood >= 0.15;
     final bool rightValid = rightShoulder != null && rightElbow != null && rightWrist != null &&
-        rightShoulder.likelihood >= 0.38 && rightElbow.likelihood >= 0.38 && rightWrist.likelihood >= 0.38;
+        rightShoulder.likelihood >= 0.15 && rightElbow.likelihood >= 0.15 && rightWrist.likelihood >= 0.15;
 
     if (leftValid && rightValid) {
       final leftAngle = calculateAngle(leftShoulder, leftElbow, leftWrist);
@@ -198,16 +266,22 @@ class AngleCalculator {
     final nose = pose.landmarks[PoseLandmarkType.nose];
     final leftShoulder = pose.landmarks[PoseLandmarkType.leftShoulder];
     final rightShoulder = pose.landmarks[PoseLandmarkType.rightShoulder];
-    final leftHip = pose.landmarks[PoseLandmarkType.leftHip];
-    final rightHip = pose.landmarks[PoseLandmarkType.rightHip];
 
-    final hasUpperTorso = (leftShoulder != null && leftShoulder.likelihood >= 0.35) ||
-                          (rightShoulder != null && rightShoulder.likelihood >= 0.35);
-    final hasMidTorso = (leftHip != null && leftHip.likelihood >= 0.35) ||
-                        (rightHip != null && rightHip.likelihood >= 0.35) ||
-                        (nose != null && nose.likelihood >= 0.35);
+    final hasUpperTorso = (leftShoulder != null && leftShoulder.likelihood >= 0.20) ||
+                          (rightShoulder != null && rightShoulder.likelihood >= 0.20) ||
+                          (nose != null && nose.likelihood >= 0.20);
 
-    return hasUpperTorso && hasMidTorso;
+    return hasUpperTorso;
+  }
+
+  // True when user is lying on bench (if hips out of frame, upper body framing is assumed valid)
+  static bool isLyingDown(Pose pose) {
+    final hipL = pose.landmarks[PoseLandmarkType.leftHip];
+    final hipR = pose.landmarks[PoseLandmarkType.rightHip];
+    final hipVisible = (hipL != null && hipL.likelihood >= 0.25) ||
+        (hipR != null && hipR.likelihood >= 0.25);
+    if (!hipVisible) return true;
+    return !isStanding(pose);
   }
 
   // Uses human proportions and camera perspective to determine if the user is standing upright.

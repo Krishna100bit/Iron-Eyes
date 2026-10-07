@@ -58,6 +58,15 @@ class RepDetector {
         minDisplacement: 0.10,
       );
     }
+    if (lower.contains('deadlift')) {
+      // Pull starts from the floor (concentric first), 0.3-0.7 m of travel.
+      return const _ExerciseConfig(
+        eccentricStartVel: -0.10,
+        minDurationMs: 300,
+        minPeakVel: 0.12,
+        minDisplacement: 0.20,
+      );
+    }
     return _defaultConfig;
   }
 
@@ -81,11 +90,29 @@ class RepDetector {
   int _stableTopSamples = 0;
 
   RepEvent? _lastCompletedRepEvent;
+  DateTime? _lastCompletedWallTime;
   RepEvent? get lastCompletedRepEvent => _lastCompletedRepEvent;
 
+  /// Sensor axis polarity (+1 = positive velocity is UP). Auto-detected from
+  /// the first real movement of squat / bench / push-up, which always start
+  /// with the descent (eccentric). If the first movement is positive, the
+  /// sensor axis is inverted and every sample is flipped, so "concentric"
+  /// always means bottom -> top.
+  double _polarity = 1.0;
+  bool _polarityLocked = false;
+  bool get _startsWithEccentric => _startsEccentric;
+  final bool _startsEccentric;
+  // Deadlift: the first movement is the pull (concentric), lowering comes after.
+  final bool _concentricFirst;
+
+  /// Returns the newest completed rep, only if it finished recently
+  /// (prevents a stale rep from a previous lift being attached to a new one).
   RepEvent? getAndConsumeLatestRepEvent() {
     final e = _lastCompletedRepEvent;
+    final t = _lastCompletedWallTime;
     _lastCompletedRepEvent = null;
+    if (e == null || t == null) return null;
+    if (DateTime.now().difference(t).inMilliseconds > 4000) return null;
     return e;
   }
 
@@ -104,15 +131,43 @@ class RepDetector {
   }
 
   RepDetector({required String exercise, required this.onRepCompleted})
-      : _cfg = _getConfig(exercise);
+      : _cfg = _getConfig(exercise),
+        _startsEccentric = _exerciseStartsEccentric(exercise),
+        _concentricFirst = exercise.toLowerCase().contains('deadlift');
+
+  static bool _exerciseStartsEccentric(String exercise) {
+    final l = exercise.toLowerCase();
+    return l.contains('squat') || l.contains('bench') || l.contains('push up');
+  }
 
   void addSample(
-      double velocity, double displacementM, bool isStationary, DateTime ts,
+      double rawVelocity, double rawDisplacementM, bool isStationary, DateTime ts,
       {double dt = 0.01}) {
+    // Apply detected sensor polarity (positive = up)
+    final velocity = rawVelocity * _polarity;
+    final displacementM = rawDisplacementM * _polarity;
+
     // 400ms refractory lockout after completing a rep to prevent double counting
     if (_lastRepCompletedTime != null &&
         ts.difference(_lastRepCompletedTime!).inMilliseconds < 400) {
       return;
+    }
+
+    // One-time polarity detection on the first real movement from the top.
+    if ((_startsWithEccentric || _concentricFirst) &&
+        !_polarityLocked &&
+        _phase == _Phase.stationary &&
+        _isArmedAtTop &&
+        velocity.abs() > 0.10) {
+      // Squat/bench/push-up move DOWN first (-1); deadlift moves UP first (+1).
+      final expectedSign = _concentricFirst ? 1.0 : -1.0;
+      if (velocity * expectedSign < 0) {
+        // First movement went the wrong way -> sensor axis inverted. Flip.
+        _polarity = -_polarity;
+        _referenceTopDisplacement = -_referenceTopDisplacement;
+      }
+      _polarityLocked = true;
+      if (velocity * expectedSign < 0) return; // re-evaluate with corrected sign
     }
 
     switch (_phase) {
@@ -129,6 +184,21 @@ class RepDetector {
         }
 
         // 2. Initiate downward movement (eccentric) only once stable position confirmed
+        // Deadlift: pull from the floor starts the concentric phase directly.
+        if (_concentricFirst) {
+          if (_isArmedAtTop && velocity > 0.10) {
+            _phase = _Phase.concentric;
+            _concentricStart = ts;
+            _concentricVels.clear();
+            _concentricVels.add(velocity);
+            _peakVelocity = velocity;
+            _concentricDisplacement = velocity * dt;
+            _maxDescentDepth = 0.0;
+            _stableTopSamples = 0;
+          }
+          break;
+        }
+
         if (_isArmedAtTop && velocity < _cfg.eccentricStartVel) {
           _phase = _Phase.eccentric;
           _eccentricStart = ts;
@@ -186,6 +256,13 @@ class RepDetector {
             ? ts.difference(_concentricStart!).inMilliseconds
             : 0;
 
+        // Deadlift: abort if the bar goes back down before real travel
+        if (_concentricFirst && _concentricDisplacement < 0.10 && velocity < -0.10) {
+          _phase = _Phase.stationary;
+          _isArmedAtTop = false;
+          break;
+        }
+
         // Timeout guard: if concentric takes > 4.5s
         if (durationMs > 4500) {
           _phase = _Phase.stationary;
@@ -199,7 +276,9 @@ class RepDetector {
 
         // 2. Must have returned back to the top starting position
         final currentDistanceFromTop = (_referenceTopDisplacement - displacementM).abs();
-        final bool returnedToTop = currentDistanceFromTop <= 0.15 || _concentricDisplacement >= _maxDescentDepth * 0.65;
+        final bool returnedToTop = _concentricFirst
+            ? _concentricDisplacement >= _cfg.minDisplacement
+            : (currentDistanceFromTop <= 0.15 || _concentricDisplacement >= _maxDescentDepth * 0.65);
 
         // 3. Finishes when decelerating back to stationary at the top lockout
         final bool reachedLockout = hadGoodDrive && returnedToTop &&
@@ -225,6 +304,7 @@ class RepDetector {
           );
 
           _lastCompletedRepEvent = event;
+          _lastCompletedWallTime = DateTime.now();
           onRepCompleted(event);
 
           _phase = _Phase.stationary;

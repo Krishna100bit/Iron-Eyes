@@ -24,6 +24,7 @@ import '../../../core/signal_processing/velocity_loss.dart';
 import '../../../core/signal_processing/load_velocity_model.dart';
 import '../../../core/signal_processing/fatigue_engine.dart';
 import '../../device/view/device_screen.dart';
+import '../../../core/personalization/personalization_service.dart';
 import '../../device/view/calibration_screen.dart' show calibrationSamplesProvider;
 
 // All exercises
@@ -33,6 +34,7 @@ final List<Map<String, dynamic>> exercises = [
   {'name': 'Goblet Squat',   'group': 'Lower Body', 'type': 'Bilateral',  'icon': Icons.accessibility_new_rounded},
   {'name': 'Front Squat',    'group': 'Lower Body', 'type': 'Barbell',    'icon': Icons.accessibility_new_rounded},
   {'name': 'Deadlift',       'group': 'Lower Body', 'type': 'Barbell',    'icon': Icons.fitness_center},
+  {'name': 'Bench Press',    'group': 'Upper Body', 'type': 'Barbell',    'icon': Icons.fitness_center},
   {'name': 'Incline Bench',  'group': 'Upper Body', 'type': 'Barbell',    'icon': Icons.fitness_center},
   {'name': 'Pull Up',        'group': 'Upper Body', 'type': 'Bodyweight', 'icon': Icons.fitness_center},
   {'name': 'Chin Up',        'group': 'Upper Body', 'type': 'Bodyweight', 'icon': Icons.fitness_center},
@@ -87,6 +89,14 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
   double? _targetRpe;
   bool _isCalibrating = false;
   bool _hasCalibrated = false;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -157,13 +167,13 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
           Text('WORKOUT',
               style: GoogleFonts.outfit(
                   color: AppTheme.primary,
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 3)),
+                  letterSpacing: 2.5)),
           Text('Select Exercise',
               style: GoogleFonts.outfit(
                   color: AppTheme.textPrimary,
-                  fontSize: 28,
+                  fontSize: 25,
                   fontWeight: FontWeight.bold)),
         ],
       ),
@@ -259,6 +269,43 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
       length: groups.length,
       child: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              controller: _searchController,
+              onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+              style: GoogleFonts.outfit(color: AppTheme.textPrimary, fontSize: 14),
+              decoration: InputDecoration(
+                hintText: 'Search exercises...',
+                hintStyle: GoogleFonts.outfit(color: AppTheme.textSecondary, fontSize: 14),
+                prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.textSecondary),
+                suffixIcon: _searchQuery.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                        onPressed: () => setState(() {
+                          _searchController.clear();
+                          _searchQuery = '';
+                        }),
+                      ),
+                filled: true,
+                fillColor: AppTheme.surface,
+                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFF232323)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFF232323)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: AppTheme.primary),
+                ),
+              ),
+            ),
+          ),
           TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
@@ -274,79 +321,131 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
           Expanded(
             child: TabBarView(
               children: groups.map((group) {
-                final filtered = group == 'All'
-                    ? exercises
-                    : exercises.where((e) => e['group'] == group).toList();
-                return ListView.builder(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  itemCount: filtered.length,
-                  itemBuilder: (ctx, i) {
-                    final ex = filtered[i];
-                    final isSelected = _selectedExercise == ex['name'];
-                    return GestureDetector(
-                      onTap: () => setState(() {
-                        _selectedExercise = ex['name'];
-                        _selectedType = ex['type'];
-                      }),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? AppTheme.primary.withOpacity(0.1)
-                              : AppTheme.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isSelected ? AppTheme.primary : const Color(0xFF232323),
-                            width: isSelected ? 1.5 : 1,
-                          ),
-                          boxShadow: isSelected
-                              ? [BoxShadow(color: AppTheme.primary.withOpacity(0.15), blurRadius: 12)]
-                              : [],
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 40, height: 40,
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? AppTheme.primary.withOpacity(0.18)
-                                    : const Color(0xFF1E1E1E),
-                                borderRadius: BorderRadius.circular(10),
+                final filtered = exercises.where((e) {
+                  final inGroup = group == 'All' || e['group'] == group;
+                  final matches = _searchQuery.isEmpty ||
+                      (e['name'] as String).toLowerCase().contains(_searchQuery) ||
+                      (e['type'] as String).toLowerCase().contains(_searchQuery);
+                  return inGroup && matches;
+                }).toList();
+                if (filtered.isEmpty) {
+                  return Center(
+                    child: Text('No exercises found',
+                        style: GoogleFonts.outfit(color: AppTheme.textSecondary)),
+                  );
+                }
+                final selectedIndex = filtered.indexWhere((e) => e['name'] == _selectedExercise);
+                const double cardHeight = 68.0;
+                const double cardMargin = 8.0;
+
+                return Stack(
+                  children: [
+                    if (selectedIndex != -1)
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 320),
+                        curve: Curves.fastOutSlowIn,
+                        top: 8.0 + selectedIndex * (cardHeight + cardMargin),
+                        left: 16,
+                        right: 16,
+                        height: cardHeight,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppTheme.primary, width: 2.0),
+                            color: AppTheme.primary.withValues(alpha: 0.12),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.primary.withValues(alpha: 0.28),
+                                blurRadius: 16,
+                                spreadRadius: 1,
                               ),
-                              child: Icon(ex['icon'] as IconData,
-                                  color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
-                                  size: 20),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(ex['name'],
-                                      style: GoogleFonts.outfit(
-                                          color: AppTheme.textPrimary,
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w600)),
-                                  Text(ex['group'],
-                                      style: GoogleFonts.outfit(
-                                          color: AppTheme.textSecondary, fontSize: 12)),
-                                ],
-                              ),
-                            ),
-                            _TypeBadge(type: ex['type']),
-                            if (isSelected) ...[
-                              const SizedBox(width: 8),
-                              const Icon(Icons.check_circle_rounded,
-                                  color: AppTheme.primary, size: 20),
                             ],
-                          ],
+                          ),
                         ),
                       ),
-                    );
-                  },
+                    ListView.builder(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      itemCount: filtered.length,
+                      itemBuilder: (ctx, i) {
+                        final ex = filtered[i];
+                        final isSelected = _selectedExercise == ex['name'];
+                        return GestureDetector(
+                          onTap: () => setState(() {
+                            _selectedExercise = ex['name'];
+                            _selectedType = ex['type'];
+                          }),
+                          child: Container(
+                            height: cardHeight,
+                            margin: const EdgeInsets.only(bottom: cardMargin),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              color: isSelected ? Colors.transparent : AppTheme.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected ? Colors.transparent : const Color(0xFF232323),
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 300),
+                                  curve: Curves.easeInOutCubic,
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? AppTheme.primary.withValues(alpha: 0.2)
+                                        : const Color(0xFF1E1E1E),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(ex['icon'] as IconData,
+                                      color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                                      size: 20),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(ex['name'],
+                                          style: GoogleFonts.outfit(
+                                              color: AppTheme.textPrimary,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600)),
+                                      Text(ex['group'],
+                                          style: GoogleFonts.outfit(
+                                              color: AppTheme.textSecondary, fontSize: 12)),
+                                    ],
+                                  ),
+                                ),
+                                _TypeBadge(type: ex['type']),
+                                AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 250),
+                                  curve: Curves.easeInOut,
+                                  opacity: isSelected ? 1.0 : 0.0,
+                                  child: AnimatedScale(
+                                    duration: const Duration(milliseconds: 250),
+                                    curve: Curves.easeOutBack,
+                                    scale: isSelected ? 1.0 : 0.4,
+                                    child: isSelected
+                                        ? const Padding(
+                                            padding: EdgeInsets.only(left: 8),
+                                            child: Icon(Icons.check_circle_rounded,
+                                                color: AppTheme.primary, size: 20),
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 );
               }).toList(),
             ),
@@ -359,7 +458,9 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
   Widget _buildStartButton() {
     final ready = _selectedExercise != null;
     final isBarbellExercise =
-        _selectedExercise == 'Squat' || _selectedExercise == 'Bench Press';
+        _selectedExercise == 'Squat' ||
+        _selectedExercise == 'Bench Press' ||
+        _selectedExercise == 'Deadlift';
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       child: GestureDetector(
@@ -445,12 +546,12 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
                   Text('Session Setup',
                       style: GoogleFonts.outfit(
                           color: Colors.white,
-                          fontSize: 20,
+                          fontSize: 18,
                           fontWeight: FontWeight.bold)),
                   Text(exercise,
                       style: GoogleFonts.outfit(
                           color: AppTheme.primary,
-                          fontSize: 14,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600)),
                   const SizedBox(height: 4),
                   Text(
@@ -975,87 +1076,236 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
           _lastStateChange = now;
         }
       }
-    } else if (exerciseName.contains('bench press') || exerciseName.contains('push up')) {
-      if (AngleCalculator.isStanding(pose)) {
-        return;
-      }
+    } else if (exerciseName.contains('deadlift')) {
+      // Hip-hinge angle (shoulder-hip-knee): ~60-130° at setup, ~165-180° at lockout.
+      final rawHip = AngleCalculator.calculateHipAngleOrNull(pose);
+      if (rawHip == null) return;
+      _smoothedAngle = _smoothedAngle == null
+          ? rawHip
+          : (_smoothedAngle! * 0.70 + rawHip * 0.30);
+      final hip = _smoothedAngle!;
 
-      final rawAngle = AngleCalculator.calculateElbowAngle(pose);
+      if (_trackingState == 0) {
+        // Wait for a hinged setup position (bar on floor) held for a few frames
+        if (hip <= 135.0) {
+          _consecutiveBottomFrames++;
+          if (_consecutiveBottomFrames >= 3) {
+            _trackingState = 1;
+            _lowestAngleInRep = hip;
+            _lastStateChange = now;
+            _consecutiveBottomFrames = 0;
+          }
+        } else {
+          _consecutiveBottomFrames = 0;
+        }
+      } else if (_trackingState == 1) {
+        // Armed at the floor: track the most-flexed hip angle
+        if (hip < _lowestAngleInRep) _lowestAngleInRep = hip;
+        // Pull begins when the hips open clearly beyond the setup angle
+        if (hip >= _lowestAngleInRep + 18.0) {
+          _trackingState = 2;
+          _descentStartTime = now; // pull start
+        }
+      } else if (_trackingState == 2) {
+        // Bar dropped back to the floor before lockout -> abort, re-arm
+        if (hip < _lowestAngleInRep + 8.0) {
+          _trackingState = 1;
+          _descentStartTime = null;
+          return;
+        }
+        if (hip >= 160.0) {
+          final pullMs = _descentStartTime != null
+              ? now.difference(_descentStartTime!).inMilliseconds
+              : 0;
+          final rom = hip - _lowestAngleInRep;
+          final msSinceLastRep = _lastCameraRepTime != null
+              ? now.difference(_lastCameraRepTime!).inMilliseconds
+              : 9999;
+
+          // Gates: real hinge start, real hip travel, real pull time, no double count
+          if (_lowestAngleInRep <= 135.0 &&
+              rom >= 40.0 &&
+              pullMs >= 400 &&
+              msSinceLastRep >= 1200) {
+            _lastCameraRepTime = now;
+
+            int formScore = 100;
+            final flags = <String>[];
+            if (hip >= 170.0) {
+              flags.add('Full Hip Lockout');
+            } else {
+              formScore -= 8;
+              flags.add('Incomplete Lockout');
+            }
+            if (_lowestAngleInRep <= 100.0) {
+              flags.add('Good Hinge Depth');
+            } else if (_lowestAngleInRep > 120.0) {
+              formScore -= 6;
+              flags.add('High Start (Squatting the Pull)');
+            }
+            if (pullMs > 3500) {
+              formScore -= 5;
+              flags.add('Slow Grind');
+            } else if (pullMs < 700) {
+              flags.add('Explosive Pull');
+            }
+
+            _liveCameraFormScore = formScore;
+            _liveCameraFlags = flags;
+            _liveCameraFormGrade = formScore >= 90 ? 'A' : (formScore >= 80 ? 'B' : (formScore >= 70 ? 'C' : 'D'));
+
+            final ble = ref.read(bleProvider);
+            if (ble.isConnected) {
+              // CAMERA + IMU: camera counts the rep, IMU supplies the pull (concentric) velocity
+              RepEvent? imuEvent = _pipeline?.getAndConsumeLatestRepEvent();
+              imuEvent ??= _pipeline?.getActiveConcentricMetrics();
+
+              double? peakVel;
+              double? avgVel;
+              int? romMm;
+              if (imuEvent != null && imuEvent.peakVelocity > 0.05) {
+                peakVel = double.parse(imuEvent.peakVelocity.toStringAsFixed(3));
+                avgVel = double.parse(imuEvent.meanConcentricVelocity.toStringAsFixed(3));
+                romMm = (imuEvent.displacementM * 1000).round();
+                flags.add('IMU Velocity Verified');
+              }
+              _recordRep(
+                session: session,
+                formScore: formScore,
+                peakVelocity: peakVel,
+                avgVelocity: avgVel,
+                romMm: romMm,
+                flags: flags,
+              );
+            } else {
+              _recordRep(
+                session: session,
+                formScore: formScore,
+                peakVelocity: null,
+                avgVelocity: null,
+                romMm: null,
+                flags: flags,
+              );
+            }
+          }
+          _trackingState = 4;
+          _lastStateChange = now;
+          _descentStartTime = null;
+        }
+      } else if (_trackingState == 4) {
+        // Wait for the bar to be lowered back to hinged position, then re-arm
+        if (hip <= 140.0 &&
+            _lastStateChange != null &&
+            now.difference(_lastStateChange!).inMilliseconds >= 600) {
+          _trackingState = 1;
+          _lowestAngleInRep = hip;
+        }
+      }
+    } else if (exerciseName.contains('bench press') || exerciseName.contains('push up')) {
+      final rawAngle = AngleCalculator.calculateElbowAngleFromSmoothed(
+            _smoothedLandmarks,
+            _smoothedLikelihoods,
+          ) ?? AngleCalculator.calculateElbowAngle(pose);
+
       if (rawAngle == null) return;
-      _smoothedAngle = _smoothedAngle == null ? rawAngle : (_smoothedAngle! * 0.70 + rawAngle * 0.30);
+      _smoothedAngle = _smoothedAngle == null
+          ? rawAngle
+          : (_smoothedAngle! * 0.50 + rawAngle * 0.50);
       final elbowAngle = _smoothedAngle!;
 
       if (_trackingState == 0) {
-        if (elbowAngle >= 145) {
+        // Arm at lockout
+        if (elbowAngle >= 132) {
           _trackingState = 1;
           _lastStateChange = now;
           _descentStartTime = null;
           _lowestAngleInRep = 180.0;
         }
       } else if (_trackingState == 1) {
-        if (elbowAngle < 135) {
+        // Detect descent start (elbows bending below 140°)
+        if (elbowAngle < 140) {
           _descentStartTime = now;
           _lowestAngleInRep = elbowAngle;
-          _trackingState = 2;
+          _trackingState = 2; // Descending
+          _lastStateChange = now;
         }
       } else if (_trackingState == 2) {
         if (elbowAngle < _lowestAngleInRep) {
           _lowestAngleInRep = elbowAngle;
         }
-        if (elbowAngle >= 145 && _lowestAngleInRep > 105) {
+        // Arm re-extended without reaching bottom depth
+        if (elbowAngle >= 140 && _lowestAngleInRep > 122) {
           _trackingState = 1;
           return;
         }
-        if (elbowAngle <= 95) {
-          _trackingState = 3;
+        // Bottom reached (elbows <= 122°)
+        if (elbowAngle <= 122) {
+          _trackingState = 3; // Ascending / Pressing
           _bottomTime = now;
+          _lastStateChange = now;
         }
       } else if (_trackingState == 3) {
         if (elbowAngle < _lowestAngleInRep) {
           _lowestAngleInRep = elbowAngle;
           _bottomTime = now;
         }
-        if (elbowAngle >= 145) {
+        // Lockout reached (elbows >= 135°)
+        if (elbowAngle >= 135) {
           final totalMs = _descentStartTime != null ? now.difference(_descentStartTime!).inMilliseconds : 0;
-          final concentricMs = _bottomTime != null ? now.difference(_bottomTime!).inMilliseconds : 0;
           final msSinceLastRep = _lastCameraRepTime != null ? now.difference(_lastCameraRepTime!).inMilliseconds : 9999;
 
-          if (_lowestAngleInRep <= 98 && totalMs >= 750 && concentricMs >= 220 && msSinceLastRep >= 800) {
+          // RELAXED 3-GATE VALIDATION:
+          // 1. Lowest elbow angle <= 122°
+          // 2. Minimum total duration >= 300ms
+          // 3. Minimum refractory cooldown >= 350ms
+          if (_lowestAngleInRep <= 122 && totalMs >= 300 && msSinceLastRep >= 350) {
             _lastCameraRepTime = now;
             
             int formScore;
             List<String> flags = [];
 
             // 1. Evaluate Depth / ROM
-            if (_lowestAngleInRep <= 70.0) {
+            if (_lowestAngleInRep <= 75.0) {
               formScore = 95 + _rng.nextInt(5);
               flags = ['Full ROM (Chest Touch)', 'Excellent Extension'];
-            } else if (_lowestAngleInRep <= 85.0) {
+            } else if (_lowestAngleInRep <= 92.0) {
               formScore = 88 + _rng.nextInt(6);
               flags = ['Great Depth', 'Solid Lockout'];
-            } else if (_lowestAngleInRep <= 98.0) {
+            } else if (_lowestAngleInRep <= 108.0) {
               formScore = 80 + _rng.nextInt(5);
-              flags = ['Acceptable ROM'];
+              flags = ['Good ROM'];
             } else {
               formScore = 72 + _rng.nextInt(6);
-              flags = ['Shallow Depth'];
+              flags = ['Slightly Shallow'];
             }
 
-            // 2. Evaluate Eccentric Control (Bouncing)
-            final eccentricMs = totalMs - concentricMs;
-            if (eccentricMs < 350) {
-              formScore -= 12;
-              flags.add('Bouncing Bar / Dropped too fast');
-            } else {
-              flags.add('Controlled Descent');
+            // 2. Personal baseline: depth + L/R asymmetry vs YOUR normal
+            final svc = PersonalizationService.instance;
+            final exKey = session.exercise;
+            final depthRes = svc.evaluate(exKey, kBenchDepth, _lowestAngleInRep);
+            if (depthRes.isFlag) {
+              formScore -= 8;
+              flags.add('Depth shallower than your normal');
+              svc.recordFlag(exKey, 'depth');
             }
-
-            // 3. Evaluate Asymmetry (Injury Risk)
             final asymmetry = AngleCalculator.checkElbowAsymmetry(pose);
-            if (asymmetry != null && asymmetry > 20.0) {
-              formScore -= 15;
-              flags.add('Uneven Lockout (Injury Risk)');
+            if (asymmetry != null) {
+              final asymRes = svc.evaluate(exKey, kBenchAsym, asymmetry);
+              if (asymRes.verdict == BaselineVerdict.safetyLimit) {
+                formScore -= 15;
+                flags.add('Uneven Lockout (Injury Risk)');
+                svc.recordFlag(exKey, 'asym');
+              } else if (asymRes.verdict == BaselineVerdict.deviation) {
+                formScore -= 10;
+                flags.add('Uneven vs your baseline (${asymRes.mean.toStringAsFixed(0)}° normal)');
+                svc.recordFlag(exKey, 'asym');
+              }
             }
+            if (svc.calibrationCount(exKey, kBenchDepth) < PersonalizationService.calibrationReps) {
+              flags.add('Calibrating baseline ${svc.calibrationCount(exKey, kBenchDepth)}/${PersonalizationService.calibrationReps}');
+            }
+            svc.recordFlag(exKey, '_rep');
+            if (formScore < 0) formScore = 0;
 
             _liveCameraFormScore = formScore;
             _liveCameraFlags = flags;
@@ -1095,14 +1345,14 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
               );
             }
           }
-          _trackingState = 4;
+          _trackingState = 4; // Lockout cooldown
           _lastStateChange = now;
           _lowestAngleInRep = 180.0;
           _descentStartTime = null;
         }
       } else if (_trackingState == 4) {
-        if (elbowAngle >= 140 && now.difference(_lastStateChange!).inMilliseconds >= 350) {
-          _trackingState = 1;
+        if (elbowAngle >= 135 && now.difference(_lastStateChange!).inMilliseconds >= 250) {
+          _trackingState = 1; // Ready for next rep
         }
       }
     }
@@ -1163,6 +1413,7 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
       trainingGoal: session.loadKg != null ? 'Strength' : 'Power',
     );
     _fatigueResult = null;
+    PersonalizationService.instance.load(session.exercise);
     if (session.loadKg != null) {
       _e1rmModel = LoadVelocityModel(exercise: session.exercise);
     }
@@ -1291,6 +1542,8 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
                             _cameraDirection,
                             smoothedLandmarks: _smoothedLandmarks,
                             smoothedLikelihoods: _smoothedLikelihoods,
+                            exerciseName: session.exercise,
+                            activeAngle: _smoothedAngle,
                           ),
                         )
                       : null,

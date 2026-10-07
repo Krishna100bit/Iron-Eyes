@@ -9,6 +9,7 @@ import '../../../core/models/workout_session.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../main.dart';
 import '../../camera_workout/view/workout_screen.dart';
+import '../../admin/view/admin_panel_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({Key? key}) : super(key: key);
@@ -74,22 +75,30 @@ class DashboardScreen extends ConsumerWidget {
                                     fontWeight: FontWeight.bold)),
                           ],
                         ),
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppTheme.surface,
-                            border: Border.all(
-                                color: AppTheme.primary.withOpacity(0.5), width: 1.5),
+                        GestureDetector(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const AdminPanelScreen(),
+                            ),
                           ),
-                          child: Center(
-                            child: Text(
-                              name.isNotEmpty ? name[0].toUpperCase() : 'A',
-                              style: GoogleFonts.outfit(
-                                  color: AppTheme.primary,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold),
+                          child: Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AppTheme.surface,
+                              border: Border.all(
+                                  color: AppTheme.primary.withOpacity(0.5), width: 1.5),
+                            ),
+                            child: Center(
+                              child: Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : 'A',
+                                style: GoogleFonts.outfit(
+                                    color: AppTheme.primary,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold),
+                              ),
                             ),
                           ),
                         ),

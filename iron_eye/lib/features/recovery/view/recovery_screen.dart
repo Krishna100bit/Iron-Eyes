@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/workout_history_provider.dart';
 import '../../../core/signal_processing/recovery_engine.dart';
 import '../../../core/widgets/glass_container.dart';
+import '../../../core/personalization/personalization_service.dart';
 
 class RecoveryScreen extends ConsumerWidget {
   const RecoveryScreen({Key? key}) : super(key: key);
@@ -42,6 +43,7 @@ class RecoveryScreen extends ConsumerWidget {
               ),
             ),
           ),
+          const SliverToBoxAdapter(child: _EscalationSection()),
 
           if (status == null) ...[
             SliverFillRemaining(
@@ -649,4 +651,108 @@ class _ArcGaugePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ArcGaugePainter old) =>
       old.value != value || old.color != color;
+}
+/// Adaptive escalation: tracks persistent form flags and escalates advice.
+class _EscalationSection extends StatefulWidget {
+  const _EscalationSection();
+  @override
+  State<_EscalationSection> createState() => _EscalationSectionState();
+}
+
+class _EscalationSectionState extends State<_EscalationSection> {
+  late Future<List<EscalationStatus>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = PersonalizationService.instance.analyze();
+  }
+
+  void _refresh() => setState(() => _future = PersonalizationService.instance.analyze());
+
+  Color _tierColor(EscalationTier t) {
+    switch (t) {
+      case EscalationTier.tier3:
+        return const Color(0xFFFF5252);
+      case EscalationTier.tier2:
+        return const Color(0xFFFFAB40);
+      default:
+        return const Color(0xFF00E5FF);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<EscalationStatus>>(
+      future: _future,
+      builder: (context, snap) {
+        final items = snap.data ?? const <EscalationStatus>[];
+        if (items.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('FORM PATTERNS',
+                  style: GoogleFonts.outfit(
+                      color: Colors.white54,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 2)),
+              const SizedBox(height: 8),
+              ...items.map((s) {
+                final c = _tierColor(s.tier);
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: c.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: c.withOpacity(0.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${s.exercise} · ${s.flagLabel}',
+                          style: GoogleFonts.outfit(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(s.title,
+                          style: GoogleFonts.outfit(
+                              color: c, fontSize: 13, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      Text(s.message,
+                          style: GoogleFonts.outfit(
+                              color: Colors.white70, fontSize: 12.5, height: 1.4)),
+                      const SizedBox(height: 6),
+                      Text(
+                          '${s.persistentSessions} session(s) flagged · ${s.planCompletions} plan check-ins',
+                          style: GoogleFonts.outfit(color: Colors.white38, fontSize: 11)),
+                      if (s.tier != EscalationTier.tier3)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () async {
+                              await PersonalizationService.instance
+                                  .markPlanDone(s.exercise, s.flagKey);
+                              _refresh();
+                            },
+                            icon: Icon(Icons.check_circle_outline, color: c, size: 18),
+                            label: Text('Mark plan done',
+                                style: GoogleFonts.outfit(color: c, fontSize: 12)),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }

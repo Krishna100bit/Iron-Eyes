@@ -10,6 +10,7 @@ import '../../../core/models/user_profile.dart';
 import '../../onboarding/view/onboarding_screen.dart';
 import '../../../main.dart';
 import 'edit_profile_sheet.dart';
+import '../../admin/view/admin_panel_screen.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({Key? key}) : super(key: key);
@@ -309,6 +310,16 @@ class ProfileScreen extends ConsumerWidget {
             : 'Not Connected',
         'color': const Color(0xFF3EA6FF),
         'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeviceScreen())),
+      },
+      {
+        'icon': Icons.admin_panel_settings_rounded,
+        'label': 'Admin Console & Data Flow',
+        'sub': 'n8n workflow, Baselines & Escalation verification',
+        'color': AppTheme.primary,
+        'onTap': () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => const AdminPanelScreen())),
       },
       {
         'icon': Icons.info_outline_rounded,
