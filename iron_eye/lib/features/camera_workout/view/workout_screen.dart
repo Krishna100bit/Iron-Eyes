@@ -334,118 +334,13 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
                         style: GoogleFonts.outfit(color: AppTheme.textSecondary)),
                   );
                 }
-                final selectedIndex = filtered.indexWhere((e) => e['name'] == _selectedExercise);
-                const double cardHeight = 68.0;
-                const double cardMargin = 8.0;
-
-                return Stack(
-                  children: [
-                    if (selectedIndex != -1)
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 320),
-                        curve: Curves.fastOutSlowIn,
-                        top: 8.0 + selectedIndex * (cardHeight + cardMargin),
-                        left: 16,
-                        right: 16,
-                        height: cardHeight,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: AppTheme.primary, width: 2.0),
-                            color: AppTheme.primary.withValues(alpha: 0.12),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppTheme.primary.withValues(alpha: 0.28),
-                                blurRadius: 16,
-                                spreadRadius: 1,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                      itemCount: filtered.length,
-                      itemBuilder: (ctx, i) {
-                        final ex = filtered[i];
-                        final isSelected = _selectedExercise == ex['name'];
-                        return GestureDetector(
-                          onTap: () => setState(() {
-                            _selectedExercise = ex['name'];
-                            _selectedType = ex['type'];
-                          }),
-                          child: Container(
-                            height: cardHeight,
-                            margin: const EdgeInsets.only(bottom: cardMargin),
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            decoration: BoxDecoration(
-                              color: isSelected ? Colors.transparent : AppTheme.surface,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: isSelected ? Colors.transparent : const Color(0xFF232323),
-                                width: 1,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 300),
-                                  curve: Curves.easeInOutCubic,
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? AppTheme.primary.withValues(alpha: 0.2)
-                                        : const Color(0xFF1E1E1E),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(ex['icon'] as IconData,
-                                      color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
-                                      size: 20),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(ex['name'],
-                                          style: GoogleFonts.outfit(
-                                              color: AppTheme.textPrimary,
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w600)),
-                                      Text(ex['group'],
-                                          style: GoogleFonts.outfit(
-                                              color: AppTheme.textSecondary, fontSize: 12)),
-                                    ],
-                                  ),
-                                ),
-                                _TypeBadge(type: ex['type']),
-                                AnimatedOpacity(
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeInOut,
-                                  opacity: isSelected ? 1.0 : 0.0,
-                                  child: AnimatedScale(
-                                    duration: const Duration(milliseconds: 250),
-                                    curve: Curves.easeOutBack,
-                                    scale: isSelected ? 1.0 : 0.4,
-                                    child: isSelected
-                                        ? const Padding(
-                                            padding: EdgeInsets.only(left: 8),
-                                            child: Icon(Icons.check_circle_rounded,
-                                                color: AppTheme.primary, size: 20),
-                                          )
-                                        : const SizedBox.shrink(),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
+                return _SlidingExerciseList(
+                  filtered: filtered,
+                  selectedExercise: _selectedExercise,
+                  onSelect: (ex) => setState(() {
+                    _selectedExercise = ex['name'];
+                    _selectedType = ex['type'];
+                  }),
                 );
               }).toList(),
             ),
@@ -3322,6 +3217,195 @@ class SessionSummarySheetState extends ConsumerState<SessionSummarySheet> {
         children: [
           Text('$label: ', style: GoogleFonts.outfit(color: Colors.white54, fontSize: 10)),
           Text(value, style: GoogleFonts.outfit(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SlidingExerciseList extends StatefulWidget {
+  final List<Map<String, dynamic>> filtered;
+  final String? selectedExercise;
+  final ValueChanged<Map<String, dynamic>> onSelect;
+
+  const _SlidingExerciseList({
+    required this.filtered,
+    required this.selectedExercise,
+    required this.onSelect,
+  });
+
+  @override
+  State<_SlidingExerciseList> createState() => _SlidingExerciseListState();
+}
+
+class _SlidingExerciseListState extends State<_SlidingExerciseList> {
+  final ScrollController _scrollController = ScrollController();
+  double _scrollOffset = 0.0;
+  bool _isAnimatingSelection = false;
+  Timer? _animTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (mounted) {
+      setState(() {
+        _scrollOffset = _scrollController.offset;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SlidingExerciseList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedExercise != oldWidget.selectedExercise) {
+      setState(() {
+        _isAnimatingSelection = true;
+      });
+      _animTimer?.cancel();
+      _animTimer = Timer(const Duration(milliseconds: 350), () {
+        if (mounted) {
+          setState(() {
+            _isAnimatingSelection = false;
+          });
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _animTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedIndex = widget.filtered.indexWhere((e) => e['name'] == widget.selectedExercise);
+    const double cardHeight = 68.0;
+    const double cardMargin = 8.0;
+    const double cardPitch = cardHeight + cardMargin;
+
+    final double rawTop = 8.0 + (selectedIndex != -1 ? selectedIndex * cardPitch : 0.0);
+    final double visualTop = rawTop - _scrollOffset;
+
+    return ClipRect(
+      child: Stack(
+        children: [
+          if (selectedIndex != -1)
+            AnimatedPositioned(
+              duration: _isAnimatingSelection
+                  ? const Duration(milliseconds: 320)
+                  : Duration.zero,
+              curve: Curves.fastOutSlowIn,
+              top: visualTop,
+              left: 16,
+              right: 16,
+              height: cardHeight,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 150),
+                opacity: (visualTop >= -cardHeight && visualTop <= 650.0) ? 1.0 : 0.0,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppTheme.primary, width: 2.0),
+                    color: AppTheme.primary.withValues(alpha: 0.12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.primary.withValues(alpha: 0.28),
+                        blurRadius: 16,
+                        spreadRadius: 1,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ListView.builder(
+            controller: _scrollController,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            itemCount: widget.filtered.length,
+            itemBuilder: (ctx, i) {
+              final ex = widget.filtered[i];
+              final isSelected = widget.selectedExercise == ex['name'];
+              return GestureDetector(
+                onTap: () => widget.onSelect(ex),
+                child: Container(
+                  height: cardHeight,
+                  margin: const EdgeInsets.only(bottom: cardMargin),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: isSelected ? Colors.transparent : AppTheme.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected ? Colors.transparent : const Color(0xFF232323),
+                      width: 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeInOutCubic,
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppTheme.primary.withValues(alpha: 0.2)
+                              : const Color(0xFF1E1E1E),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(ex['icon'] as IconData,
+                            color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                            size: 20),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(ex['name'],
+                                style: GoogleFonts.outfit(
+                                    color: AppTheme.textPrimary,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600)),
+                            Text(ex['group'],
+                                style: GoogleFonts.outfit(
+                                    color: AppTheme.textSecondary, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                      _TypeBadge(type: ex['type']),
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 250),
+                        curve: Curves.easeInOut,
+                        opacity: isSelected ? 1.0 : 0.0,
+                        child: AnimatedScale(
+                          duration: const Duration(milliseconds: 250),
+                          curve: Curves.easeOutBack,
+                          scale: isSelected ? 1.0 : 0.4,
+                          child: isSelected
+                              ? const Padding(
+                                  padding: EdgeInsets.only(left: 8),
+                                  child: Icon(Icons.check_circle_rounded,
+                                      color: AppTheme.primary, size: 20),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );
