@@ -12,7 +12,7 @@ class BleCmd {
   static const startSession = [0x01];
   static const stopSession = [0x02];
   static const calibrate = [0x03];
-  static const ping = [0x05];
+  static const ping = [0x04];
 }
 enum BleConnectionState { disconnected, scanning, connecting, connected, streaming }
 
@@ -22,6 +22,7 @@ class BleState {
   final String? deviceId;
   final int batteryMv;
   final bool isDeviceCalibrated;
+  final bool isCalibrating;
   final bool lowBattery;
   final double packetLossPercent;
   final List<ScanResult> scanResults;
@@ -32,6 +33,7 @@ class BleState {
     this.deviceId,
     this.batteryMv = 0,
     this.isDeviceCalibrated = false,
+    this.isCalibrating = false,
     this.lowBattery = false,
     this.packetLossPercent = 0,
     this.scanResults = const [],
@@ -54,6 +56,7 @@ class BleState {
     String? deviceId,
     int? batteryMv,
     bool? isDeviceCalibrated,
+    bool? isCalibrating,
     bool? lowBattery,
     double? packetLossPercent,
     List<ScanResult>? scanResults,
@@ -64,6 +67,7 @@ class BleState {
         deviceId: deviceId ?? this.deviceId,
         batteryMv: batteryMv ?? this.batteryMv,
         isDeviceCalibrated: isDeviceCalibrated ?? this.isDeviceCalibrated,
+        isCalibrating: isCalibrating ?? this.isCalibrating,
         lowBattery: lowBattery ?? this.lowBattery,
         packetLossPercent: packetLossPercent ?? this.packetLossPercent,
         scanResults: scanResults ?? this.scanResults,
@@ -82,6 +86,10 @@ class BleNotifier extends StateNotifier<BleState> {
   // Stream of decoded IMU samples — ImuPipeline subscribes to this
   final _sampleController = StreamController<ImuSample>.broadcast();
   Stream<ImuSample> get sampleStream => _sampleController.stream;
+
+  // Stream of calibration trigger events (fired on sendCalibrate() or IMU hardware long press)
+  final _calibrationEventController = StreamController<bool>.broadcast();
+  Stream<bool> get calibrationEventStream => _calibrationEventController.stream;
 
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
@@ -189,7 +197,7 @@ class BleNotifier extends StateNotifier<BleState> {
 
     for (final char in imuService.characteristics) {
       final uuid = char.characteristicUuid.toString().toLowerCase();
-      if (uuid == _streamCharUuid || char.properties.notify) {
+      if (uuid == _streamCharUuid || uuid == _statusCharUuid || char.properties.notify) {
         await char.setNotifyValue(true);
         char.lastValueStream.listen(_onStreamData);
       }
@@ -206,10 +214,20 @@ class BleNotifier extends StateNotifier<BleState> {
     final packet = _parser.parsePacket(bytes);
     if (packet == null) return;
 
+    final wasCalibrating = state.isCalibrating;
+    final isNowCalibrating = packet.isCalibrating;
+    final isNowCalibrated = packet.calibrated;
+
+    // Detect if physical button on IMU puck was long-pressed to trigger calibration
+    if (!wasCalibrating && isNowCalibrating) {
+      _calibrationEventController.add(true);
+    }
+
     // Update state with device metadata from packet
     state = state.copyWith(
       batteryMv: packet.batteryMv > 0 ? packet.batteryMv : state.batteryMv,
-      isDeviceCalibrated: packet.calibrated,
+      isDeviceCalibrated: isNowCalibrated,
+      isCalibrating: isNowCalibrating,
       lowBattery: packet.lowBattery,
       packetLossPercent: _parser.packetLossPercent,
     );
@@ -227,7 +245,19 @@ class BleNotifier extends StateNotifier<BleState> {
     } catch (_) {}
   }
 
-  Future<void> sendCalibrate() => sendCommand(BleCmd.calibrate);
+  Future<void> sendCalibrate() async {
+    state = state.copyWith(isCalibrating: true);
+    _calibrationEventController.add(true);
+    await sendCommand(BleCmd.calibrate);
+  }
+
+  void notifyCalibrationDone() {
+    state = state.copyWith(
+      isCalibrating: false,
+      isDeviceCalibrated: true,
+    );
+  }
+
   Future<void> sendStartSession() => sendCommand(BleCmd.startSession);
   Future<void> sendStopSession() => sendCommand(BleCmd.stopSession);
 
@@ -268,6 +298,7 @@ class BleNotifier extends StateNotifier<BleState> {
       deviceId: null,
       batteryMv: 0,
       isDeviceCalibrated: false,
+      isCalibrating: false,
     );
   }
 
@@ -277,6 +308,7 @@ class BleNotifier extends StateNotifier<BleState> {
     _scanSub?.cancel();
     _connectionSub?.cancel();
     _sampleController.close();
+    _calibrationEventController.close();
     super.dispose();
   }
 }

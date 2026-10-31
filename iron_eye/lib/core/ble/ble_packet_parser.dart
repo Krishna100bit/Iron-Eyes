@@ -8,40 +8,27 @@ class ParsedPacket {
   final List<ImuSample> samples;
   final int batteryMv;
   final bool calibrated;
+  final bool isCalibrating;
   final bool sessionActive;
   final bool lowBattery;
+  final int? commandAck;
 
   const ParsedPacket({
     required this.sequenceNumber,
     required this.samples,
     this.batteryMv = 0,
     this.calibrated = false,
+    this.isCalibrating = false,
     this.sessionActive = false,
     this.lowBattery = false,
+    this.commandAck,
   });
 }
 
-/// Decodes the custom IronLoop BLE packet format 
-///
-/// Packet layout (bytes):
-///  0     protocol_version (uint8)
-///  1     packet_type (uint8)  — 0x01 = IMU batch
-///  2-3   sequence_number (uint16 LE, wraps at 65535)
-///  4-7   base_timestamp_ms (uint32 LE)
-///  8     sample_count (uint8)
-///  9     device_status bitfield: bit0=calibrated, bit1=session_active, bit2=low_batt
-///  10-11 battery_mv (uint16 LE)
-///  12+   N × { int16 ax, ay, az, int16 gx, gy, gz, uint8 dt_ms } (13 bytes each)
-///  last  CRC8 (1 byte)
+// Decodes IronLoop 78-byte stream and 4-byte status packets
 class BlePacketParser {
-  // BMI270 at ±8 g range, 16-bit: 1 LSB = 8/32768 g = 0.000244 g
-  static const double _accelScale = 8.0 * 9.80665 / 32768.0; // m/s² per LSB
-
-  // BMI270 at ±2000 °/s range, 16-bit: 1 LSB = 2000/32768 °/s
-  static const double _gyroScale = (2000.0 * pi / 180.0) / 32768.0; // rad/s per LSB
-
   static const int _headerSize = 12;
-  static const int _sampleSize = 13; // 6×int16 + 1 uint8
+  static const int _sampleSize = 13;
 
   int? _lastSeq;
   int _lostPackets = 0;
@@ -49,12 +36,13 @@ class BlePacketParser {
 
   /// Parse raw BLE notification bytes. Returns null if the packet is malformed.
   ParsedPacket? parsePacket(List<int> rawBytes) {
-    // Check if it's a 4-byte Status Packet (sent while idle)
+    // Check if it's a 4-byte Status Packet (sent while idle or on status ACK)
     if (rawBytes.length == 4) {
       final data = Uint8List.fromList(rawBytes);
       final bd = ByteData.sublistView(data);
       final status = data[0];
       final batteryMv = bd.getUint16(1, Endian.little);
+      final ackCmd = data[3];
       
       return ParsedPacket(
         sequenceNumber: 0,
@@ -63,6 +51,8 @@ class BlePacketParser {
         calibrated: (status & 0x01) != 0,
         lowBattery: (status & 0x02) != 0,
         sessionActive: (status & 0x04) != 0,
+        isCalibrating: (status & 0x08) != 0 || ackCmd == 0x03,
+        commandAck: ackCmd,
       );
     }
 
@@ -91,8 +81,7 @@ class BlePacketParser {
     }
     _lastSeq = seq;
 
-    // CRC check (skip last byte — CRC8 of all prior bytes)
-    // For prototype: validate by checking packet length matches declared count
+    // Packet length validation against expected sample count
     final expectedLen = _headerSize + sampleCount * _sampleSize + 1;
     if (data.length < expectedLen) return null; // truncated
 
@@ -132,6 +121,7 @@ class BlePacketParser {
       calibrated: (status & 0x01) != 0,
       lowBattery: (status & 0x02) != 0,
       sessionActive: (status & 0x04) != 0,
+      isCalibrating: (status & 0x08) != 0,
     );
   }
 

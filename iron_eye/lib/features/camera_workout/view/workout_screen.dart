@@ -18,6 +18,7 @@ import '../../../core/providers/workout_history_provider.dart';
 import '../../../core/providers/ble_provider.dart';
 import '../../../core/models/workout_session.dart';
 import '../../../core/models/rep_card.dart';
+import '../../../core/models/imu_sample.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/signal_processing/imu_pipeline.dart';
 import '../../../core/signal_processing/velocity_loss.dart';
@@ -92,10 +93,54 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
 
+  StreamSubscription<bool>? _calibSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _calibSub = ref.read(bleProvider.notifier).calibrationEventStream.listen((_) {
+      if (mounted) {
+        _handlePreSessionCalibration(sendBleCommand: false);
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _calibSub?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handlePreSessionCalibration({bool sendBleCommand = true}) async {
+    if (_isCalibrating) return;
+    HapticFeedback.heavyImpact();
+    setState(() => _isCalibrating = true);
+
+    if (sendBleCommand) {
+      await ref.read(bleProvider.notifier).sendCalibrate();
+    }
+
+    final samples = <ImuSample>[];
+    final sub = ref.read(bleProvider.notifier).sampleStream.listen((s) {
+      samples.add(s);
+    });
+
+    await Future.delayed(const Duration(seconds: 3));
+    await sub.cancel();
+
+    if (samples.isNotEmpty) {
+      calibrationSamplesProvider = samples;
+    }
+    ref.read(bleProvider.notifier).notifyCalibrationDone();
+
+    if (mounted) {
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _isCalibrating = false;
+        _hasCalibrated = true;
+      });
+    }
   }
 
   @override
@@ -217,45 +262,75 @@ class _WorkoutScreenState extends ConsumerState<WorkoutScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (_selectedType == 'VBT' && ble.isConnected && !_hasCalibrated)
+              if (ble.isConnected)
                 GestureDetector(
-                  onTap: () async {
-                    if (_isCalibrating) return;
-                    setState(() => _isCalibrating = true);
-                    
-                    // Send the 0x03 calibration command to the hardware
-                    await ref.read(bleProvider.notifier).sendCalibrate();
-                    
-                    // Wait for the 3-second hardware calibration to finish
-                    await Future.delayed(const Duration(seconds: 3));
-                    
-                    if (mounted) {
-                      setState(() {
-                         _isCalibrating = false;
-                         _hasCalibrated = true;
-                      });
-                    }
-                  },
+                  onTap: () => _handlePreSessionCalibration(sendBleCommand: true),
+                  onLongPress: () => _handlePreSessionCalibration(sendBleCommand: true),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 300),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: _isCalibrating ? Colors.green.withOpacity(0.15) : AppTheme.primary.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: _isCalibrating ? Colors.green : AppTheme.primary.withOpacity(0.4)),
+                      color: (_isCalibrating || ble.isCalibrating)
+                          ? const Color(0xFFFFB300).withValues(alpha: 0.15)
+                          : (_hasCalibrated || ble.isDeviceCalibrated)
+                              ? Colors.green.withValues(alpha: 0.15)
+                              : AppTheme.primary.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: (_isCalibrating || ble.isCalibrating)
+                            ? const Color(0xFFFFB300)
+                            : (_hasCalibrated || ble.isDeviceCalibrated)
+                                ? Colors.green.withValues(alpha: 0.5)
+                                : AppTheme.primary.withValues(alpha: 0.4),
+                      ),
                     ),
-                    child: Text(
-                      _isCalibrating ? '✅ Calibrating...' : 'Calibrate',
-                      style: GoogleFonts.outfit(
-                        color: _isCalibrating ? Colors.green : AppTheme.primary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold
-                      )
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_isCalibrating || ble.isCalibrating) ...[
+                          const SizedBox(
+                            width: 10,
+                            height: 10,
+                            child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFFFB300)),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Calibrating...',
+                            style: GoogleFonts.outfit(
+                              color: const Color(0xFFFFB300),
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ] else if (_hasCalibrated || ble.isDeviceCalibrated) ...[
+                          const Icon(Icons.check_circle_rounded, color: Colors.green, size: 12),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Calibrated',
+                            style: GoogleFonts.outfit(
+                              color: Colors.green,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ] else ...[
+                          const Icon(Icons.tune_rounded, color: AppTheme.primary, size: 12),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Calibrate',
+                            style: GoogleFonts.outfit(
+                              color: AppTheme.primary,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 )
-              else if (!_hasCalibrated)
-                Icon(Icons.chevron_right_rounded, color: Colors.white24, size: 18),
+              else
+                const Icon(Icons.chevron_right_rounded, color: Colors.white24, size: 18),
             ],
           ),
         ),
@@ -591,6 +666,9 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
   StreamSubscription<dynamic>? _bleSub;
   StreamSubscription<RepEvent>? _repSub;
   StreamSubscription<double>? _velSub;
+  StreamSubscription<bool>? _liveCalibSub;
+  bool _isLiveCalibrating = false;
+  int _liveCalibSecondsRemaining = 3;
 
   CameraController? _cameraController;
   final _poseService = PoseDetectorService();
@@ -608,6 +686,12 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
           ..repeat(reverse: true);
     _pulseAnim = Tween(begin: 0.95, end: 1.05).animate(
         CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut));
+
+    _liveCalibSub = ref.read(bleProvider.notifier).calibrationEventStream.listen((_) {
+      if (mounted) {
+        _handleLiveCalibration(sendBleCommand: false);
+      }
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initPipeline();
@@ -646,8 +730,7 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
             camera.lensDirection,
           );
           
-          // null means previous frame inference was still busy or skipped.
-          // DO NOT clear or touch _poses so the skeleton never flickers!
+          // Skip busy inference frames to prevent skeleton flickering
           if (poses == null) return;
 
           final validPoses = poses.where((p) => AngleCalculator.isValidHuman(p)).toList();
@@ -885,11 +968,7 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
               ? now.difference(_lastCameraRepTime!).inMilliseconds
               : 9999;
 
-          // STRICT 4-GATE VALIDATION CHECKS:
-          // 1. Verified squat depth <= 115°
-          // 2. Minimum total rep duration >= 750ms
-          // 3. Minimum concentric drive >= 220ms
-          // 4. Refractory lockout cooldown >= 800ms
+          // Squat gate validation: depth <= 115 deg and duration >= 750ms
           if (_lowestAngleInRep <= 115.0 &&
               totalMs >= 750 &&
               concentricMs >= 220 &&
@@ -918,9 +997,7 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
 
             final ble = ref.read(bleProvider);
             if (ble.isConnected) {
-              // MODE 1: CAMERA + IMU
-              // Camera tracks form AND drives the rep count!
-              // Hardware IMU provides bottom-to-top concentric velocity!
+              // Hybrid Mode: Camera tracks form while IMU provides concentric velocity
               RepEvent? imuEvent = _pipeline?.getAndConsumeLatestRepEvent();
               imuEvent ??= _pipeline?.getActiveConcentricMetrics();
 
@@ -943,8 +1020,7 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
                 flags: flags,
               );
             } else {
-              // MODE 3: CAMERA ONLY (No IMU connected)
-              // Camera performs Rep Counting and Form Tracking (NO VELOCITY MEASUREMENT)
+              // Camera-Only Mode: Rep counting & form without IMU velocity
               _recordRep(
                 session: session,
                 formScore: formScore,
@@ -1149,10 +1225,7 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
           final totalMs = _descentStartTime != null ? now.difference(_descentStartTime!).inMilliseconds : 0;
           final msSinceLastRep = _lastCameraRepTime != null ? now.difference(_lastCameraRepTime!).inMilliseconds : 9999;
 
-          // RELAXED 3-GATE VALIDATION:
-          // 1. Lowest elbow angle <= 122°
-          // 2. Minimum total duration >= 300ms
-          // 3. Minimum refractory cooldown >= 350ms
+          // Bench press gate validation: elbow angle <= 122 deg and duration >= 300ms
           if (_lowestAngleInRep <= 122 && totalMs >= 300 && msSinceLastRep >= 350) {
             _lastCameraRepTime = now;
             
@@ -1313,19 +1386,17 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
       _e1rmModel = LoadVelocityModel(exercise: session.exercise);
     }
 
-    // Calibrate if calibration samples are available
+    // Calibrate if stationary baseline samples are available
     if (calibrationSamplesProvider.isNotEmpty) {
       _pipeline!.calibrate(calibrationSamplesProvider);
     }
 
-    // Wire BLE sample stream → pipeline and arm hardware streaming
     final bleNotifier = ref.read(bleProvider.notifier);
     bleNotifier.sendStartSession();
     _bleSub = bleNotifier.sampleStream.listen((sample) {
       _pipeline?.processSample(sample);
     });
 
-    // Velocity updates → live gauge (unused currently)
     _velSub = _pipeline!.velocityStream.listen((v) {});
 
     // Rep completions from real IMU
@@ -1334,17 +1405,15 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
       final session = ref.read(activeSessionProvider);
       if (session == null) return;
 
-      // In MODE 1 (Camera + IMU):
-      // The rep count is driven by the CAMERA. Do not double count here!
+      // In Hybrid Mode (Camera + IMU), reps are driven by camera to prevent double-counting
       if (_cameraEnabled) {
         return;
       }
 
-      // MODE 2: IMU ONLY (Camera disabled / off).
-      // Hardware IMU tracks rep count & bottom-to-top velocity. NO FORM.
+      // IMU-Only Mode: Hardware IMU drives rep count & concentric velocity
       _recordRep(
         session: session,
-        formScore: 0, // Renders as '—' and 'NO FORM'
+        formScore: 0,
         peakVelocity: double.parse(event.peakVelocity.toStringAsFixed(3)),
         avgVelocity: double.parse(event.meanConcentricVelocity.toStringAsFixed(3)),
         romMm: (event.displacementM * 1000).round(),
@@ -1365,11 +1434,54 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
     }
     _poseService.close();
     _pulseController.dispose();
+    _liveCalibSub?.cancel();
     _bleSub?.cancel();
     _velSub?.cancel();
     _repSub?.cancel();
     _pipeline?.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleLiveCalibration({bool sendBleCommand = true}) async {
+    if (_isLiveCalibrating) return;
+    HapticFeedback.heavyImpact();
+    setState(() {
+      _isLiveCalibrating = true;
+      _liveCalibSecondsRemaining = 3;
+    });
+
+    if (sendBleCommand) {
+      await ref.read(bleProvider.notifier).sendCalibrate();
+    }
+
+    final samples = <ImuSample>[];
+    final sub = ref.read(bleProvider.notifier).sampleStream.listen((s) {
+      samples.add(s);
+    });
+
+    for (int i = 0; i < 3; i++) {
+      if (!mounted) break;
+      await Future.delayed(const Duration(seconds: 1));
+      if (mounted) {
+        setState(() {
+          _liveCalibSecondsRemaining = (2 - i).clamp(0, 3);
+        });
+      }
+    }
+    await sub.cancel();
+
+    if (samples.isNotEmpty) {
+      calibrationSamplesProvider = samples;
+      _pipeline?.calibrate(samples);
+    }
+    ref.read(bleProvider.notifier).notifyCalibrationDone();
+
+    if (mounted) {
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _isLiveCalibrating = false;
+      });
+    }
   }
 
   Color _gradeColor(String grade) {
@@ -1611,39 +1723,110 @@ class _LiveSessionScreenState extends ConsumerState<_LiveSessionScreen>
                   ),
                 ),
 
-                if (ble.isConnected)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _cameraEnabled = !_cameraEnabled;
-                          });
-                        },
-                        child: GlassContainer(
-                          blur: 15,
-                          opacity: _cameraEnabled ? 0.1 : 0.2,
-                          borderColor: _cameraEnabled ? Colors.white.withOpacity(0.2) : AppTheme.primary.withOpacity(0.4),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(_cameraEnabled ? Icons.videocam_rounded : Icons.videocam_off_rounded,
-                                  color: _cameraEnabled ? Colors.white : AppTheme.primary, size: 14),
-                              const SizedBox(width: 6),
-                              Text(_cameraEnabled ? 'HYBRID: CAM FORM + IMU VELOCITY' : 'IMU ONLY (NO FORM)',
-                                  style: GoogleFonts.outfit(
-                                      color: _cameraEnabled ? Colors.white : AppTheme.primary,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold)),
-                            ],
+                if (ble.isConnected) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _cameraEnabled = !_cameraEnabled;
+                            });
+                          },
+                          child: GlassContainer(
+                            blur: 15,
+                            opacity: _cameraEnabled ? 0.1 : 0.2,
+                            borderColor: _cameraEnabled ? Colors.white.withOpacity(0.2) : AppTheme.primary.withOpacity(0.4),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(_cameraEnabled ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+                                    color: _cameraEnabled ? Colors.white : AppTheme.primary, size: 14),
+                                const SizedBox(width: 6),
+                                Text(_cameraEnabled ? 'HYBRID: CAM + IMU' : 'IMU ONLY (NO FORM)',
+                                    style: GoogleFonts.outfit(
+                                        color: _cameraEnabled ? Colors.white : AppTheme.primary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold)),
+                              ],
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () => _handleLiveCalibration(sendBleCommand: true),
+                          onLongPress: () => _handleLiveCalibration(sendBleCommand: true),
+                          child: GlassContainer(
+                            blur: 15,
+                            opacity: (_isLiveCalibrating || ble.isCalibrating) ? 0.3 : 0.15,
+                            borderColor: (_isLiveCalibrating || ble.isCalibrating)
+                                ? AppTheme.primary
+                                : AppTheme.primary.withOpacity(0.4),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_isLiveCalibrating || ble.isCalibrating)
+                                  const SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                                  )
+                                else
+                                  const Icon(Icons.tune_rounded, color: AppTheme.primary, size: 14),
+                                const SizedBox(width: 6),
+                                Text(
+                                  (_isLiveCalibrating || ble.isCalibrating) ? 'CALIBRATING...' : 'CALIBRATE',
+                                  style: GoogleFonts.outfit(
+                                    color: AppTheme.primary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_isLiveCalibrating || ble.isCalibrating)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.withOpacity(0.4)),
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.amber),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'HOLD BARBELL STILL — CALIBRATING IMU (${_liveCalibSecondsRemaining}s)',
+                                style: GoogleFonts.outfit(
+                                  color: Colors.amber,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  )
+                ]
                 else
                   Align(
                     alignment: Alignment.centerLeft,

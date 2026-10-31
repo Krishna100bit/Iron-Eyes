@@ -12,8 +12,7 @@ class AngleCalculator {
     return deg;
   }
 
-  // Evaluates knee angles independently per leg.
-  // Filters out low-confidence landmarks (min 0.40) to eliminate noise spikes.
+  // Knee angle evaluated per leg with confidence filtering
   static double? calculateKneeAngle(Pose pose) {
     final leftHip = pose.landmarks[PoseLandmarkType.leftHip];
     final leftKnee = pose.landmarks[PoseLandmarkType.leftKnee];
@@ -50,10 +49,7 @@ class AngleCalculator {
     }
   }
 
-  // Calculates thigh inclination angle relative to horizontal.
-  // Serves as an infallible biomechanical fallback when ankles are cropped or occluded by dumbbells.
-  // Standing: Thigh is vertical (~85°) -> maps to ~175° equivalent knee angle.
-  // Parallel Squat: Thigh is horizontal (~10-15°) -> maps to ~100-105° equivalent knee angle.
+  // Thigh inclination relative to horizontal as knee fallback
   static double? calculateThighAngle(Pose pose) {
     final leftHip = pose.landmarks[PoseLandmarkType.leftHip];
     final leftKnee = pose.landmarks[PoseLandmarkType.leftKnee];
@@ -113,8 +109,7 @@ class AngleCalculator {
     return 180.0;
   }
 
-  // Same as calculateHipAngle but returns null when landmarks are unreliable
-  // (so a missing body part is never mistaken for a standing lockout).
+  // Hip angle with null safety for unreliable landmarks
   static double? calculateHipAngleOrNull(Pose pose) {
     final ls = pose.landmarks[PoseLandmarkType.leftShoulder];
     final lh = pose.landmarks[PoseLandmarkType.leftHip];
@@ -134,9 +129,7 @@ class AngleCalculator {
     return null;
   }
 
-  // Comprehensive squat angle evaluator.
-  // 1. Tries 3-point knee angle if ankles are clearly detected.
-  // 2. Falls back to thigh inclination (hip to knee angle) if ankles are occluded.
+  // Squat angle with fallback to thigh inclination
   static double? calculateSquatAngle(Pose pose) {
     final kneeAngle = calculateKneeAngle(pose);
     if (kneeAngle != null) return kneeAngle;
